@@ -13,37 +13,44 @@ app.use(express.json());
 const PORT = process.env.PORT || 3000;
 const logger = pino({ level: 'silent' });
 
-let configBoutique = {
-  nomBoutique: "TechStore Démo",
-  numeroVendeur: "2250749565720",
-  zoneLivraison: "Partout à Abidjan (1 000 FCFA)",
-  horaires: "Lun - Sam, 08h00 à 20h00",
-  paiements: "Espèces à la livraison, Orange Money, MTN MoMo, Wave"
-};
+// Stockage des boutiques par numéro de client
+const BOUTIQUES = {};
 
-let CATALOGUE = [
-  { nom: "Écouteurs Bluetooth Pro", prix: "8 000 FCFA" },
-  { nom: "Chargeur Rapide 33W", prix: "5 000 FCFA" },
-  { nom: "Montre Connectée Sport", prix: "15 000 FCFA" }
-];
+function obtenirBoutique(numero) {
+  const num = (numero || 'defaut').replace(/[^0-9]/g, '') || 'defaut';
+  if (!BOUTIQUES[num]) {
+    BOUTIQUES[num] = {
+      numeroBot: num,
+      nomBoutique: "Ma Boutique",
+      numeroVendeur: num !== 'defaut' ? num : "2250749565720",
+      zoneLivraison: "Partout à Abidjan (1 000 FCFA)",
+      catalogue: [
+        { nom: "Article Exemple 1", prix: "5 000 FCFA" }
+      ]
+    };
+  }
+  return BOUTIQUES[num];
+}
 
+let numeroActif = 'defaut';
 let sockGlobal = null;
 let estConnecte = false;
 const sessionsClients = {};
 
-function genererListeCatalogue() {
-  if (CATALOGUE.length === 0) return "_Aucun article disponible pour le moment._";
-  return CATALOGUE.map((art, index) => `• *${index + 1}.* ${art.nom} — *${art.prix}*`).join('\n');
+function genererListeCatalogue(catalogue) {
+  if (!catalogue || catalogue.length === 0) return "_Aucun article disponible pour le moment._";
+  return catalogue.map((art, index) => `• *${index + 1}.* ${art.nom} — *${art.prix}*`).join('\n');
 }
 
 function traiterMessageClient(expediteur, texte) {
   const msg = texte.trim().toLowerCase();
+  const boutique = obtenirBoutique(numeroActif);
 
   if (msg === 'bonjour' || msg === 'salut' || msg === 'menu' || msg === '0') {
     sessionsClients[expediteur] = { etape: 'MENU' };
     return {
       reponseClient:
-        `👋 *Bienvenue chez ${configBoutique.nomBoutique} !*\n` +
+        `👋 *Bienvenue chez ${boutique.nomBoutique} !*\n` +
         "Comment puis-je vous aider aujourd'hui ?\n\n" +
         "1️⃣ Voir notre catalogue\n" +
         "2️⃣ Passer une commande\n" +
@@ -58,13 +65,13 @@ function traiterMessageClient(expediteur, texte) {
     if (msg === '1') {
       return {
         reponseClient:
-          `🛍️ *CATALOGUE - ${configBoutique.nomBoutique.toUpperCase()} :*\n\n` +
-          genererListeCatalogue() + "\n\n" +
+          `🛍️ *CATALOGUE - ${boutique.nomBoutique.toUpperCase()} :*\n\n` +
+          genererListeCatalogue(boutique.catalogue) + "\n\n" +
           "👉 Tapez *2* pour commander ou *0* pour revenir au menu."
       };
     }
     if (msg === '2') {
-      if (CATALOGUE.length === 0) {
+      if (boutique.catalogue.length === 0) {
         return { reponseClient: "Désolé, notre catalogue est en cours de mise à jour. Tapez *0* pour revenir au menu." };
       }
       sessionsClients[expediteur] = { etape: 'CHOIX_PRODUIT' };
@@ -72,17 +79,17 @@ function traiterMessageClient(expediteur, texte) {
         reponseClient:
           "🛒 *PASSER UNE COMMANDE*\n" +
           "Quel article souhaitez-vous commander ?\n\n" +
-          genererListeCatalogue() + "\n\n" +
-          `_Tapez le numéro de l'article (1 à ${CATALOGUE.length}) ou 0 pour annuler._`
+          genererListeCatalogue(boutique.catalogue) + "\n\n" +
+          `_Tapez le numéro de l'article (1 à ${boutique.catalogue.length}) ou 0 pour annuler._`
       };
     }
     if (msg === '3') {
       return {
         reponseClient:
           "ℹ️ *INFOS & PAIEMENTS :*\n\n" +
-          `📍 *Livraison :* ${configBoutique.zoneLivraison}\n` +
-          `⏰ *Horaires :* ${configBoutique.horaires}\n` +
-          `💳 *Paiements :* ${configBoutique.paiements}\n\n` +
+          `📍 *Livraison :* ${boutique.zoneLivraison}\n` +
+          "⏰ *Horaires :* Lun - Sam, 08h00 à 20h00\n" +
+          "💳 *Paiements :* Espèces à la livraison, Orange Money, MTN MoMo, Wave\n\n" +
           "👉 Tapez *0* pour revenir au menu."
       };
     }
@@ -90,8 +97,8 @@ function traiterMessageClient(expediteur, texte) {
 
   if (session.etape === 'CHOIX_PRODUIT') {
     const choixIndex = parseInt(msg, 10) - 1;
-    if (!isNaN(choixIndex) && CATALOGUE[choixIndex]) {
-      const article = CATALOGUE[choixIndex];
+    if (!isNaN(choixIndex) && boutique.catalogue[choixIndex]) {
+      const article = boutique.catalogue[choixIndex];
       sessionsClients[expediteur] = {
         etape: 'ATTENTE_ADRESSE',
         produit: article
@@ -103,7 +110,7 @@ function traiterMessageClient(expediteur, texte) {
       };
     } else {
       return {
-        reponseClient: `❌ Choix invalide. Tapez un chiffre entre *1* et *${CATALOGUE.length}* (ou *0* pour annuler).`
+        reponseClient: `❌ Choix invalide. Tapez un chiffre entre *1* et *${boutique.catalogue.length}* (ou *0* pour annuler).`
       };
     }
   }
@@ -122,7 +129,7 @@ function traiterMessageClient(expediteur, texte) {
         "Un conseiller va vous contacter très rapidement pour confirmer l'heure de passage. Merci pour votre confiance !\n\n" +
         "_Tapez *0* pour revenir au menu principal._",
       alerteVendeur:
-        `🚨 *NOUVELLE COMMANDE (${configBoutique.nomBoutique}) !*\n\n` +
+        `🚨 *NOUVELLE COMMANDE (${boutique.nomBoutique}) !*\n\n` +
         `📦 *Produit :* ${produitChoisi.nom}\n` +
         `💰 *Montant :* ${produitChoisi.prix}\n` +
         `📍 *Infos client :* ${texte}\n` +
@@ -158,7 +165,11 @@ async function demarrerBot() {
     const { connection, lastDisconnect } = update;
     if (connection === 'open') {
       estConnecte = true;
-      console.log('✅ BOT COMMERCIAL CONNECTÉ EN LIGNE !');
+      if (sock.user && sock.user.id) {
+        numeroActif = sock.user.id.split(':')[0].split('@')[0];
+        obtenirBoutique(numeroActif);
+      }
+      console.log('✅ BOT CONNECTÉ POUR :', numeroActif);
     } else if (connection === 'close') {
       estConnecte = false;
       const statusCode = lastDisconnect?.error?.output?.statusCode;
@@ -178,13 +189,14 @@ async function demarrerBot() {
     const text = m.message.conversation || m.message.extendedTextMessage?.text || "";
     if (!text) return;
 
+    const boutique = obtenirBoutique(numeroActif);
     const resultat = traiterMessageClient(jid, text);
     if (resultat && resultat.reponseClient) {
       await sock.sendMessage(jid, { text: resultat.reponseClient }, { quoted: m });
     }
-    if (resultat && resultat.alerteVendeur && configBoutique.numeroVendeur) {
+    if (resultat && resultat.alerteVendeur && boutique.numeroVendeur) {
       try {
-        const [verif] = await sock.onWhatsApp(configBoutique.numeroVendeur);
+        const [verif] = await sock.onWhatsApp(boutique.numeroVendeur);
         if (verif && verif.exists) {
           await sock.sendMessage(verif.jid, { text: resultat.alerteVendeur });
         }
@@ -195,35 +207,44 @@ async function demarrerBot() {
   });
 }
 
-// Routes Web et API
+// Routes Web
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
 });
 
-app.get('/api/etat', (req, res) => {
-  res.json({ estConnecte, configBoutique, catalogue: CATALOGUE });
+app.get('/boutique/:numero', (req, res) => {
+  obtenirBoutique(req.params.numero);
+  res.sendFile(path.join(__dirname, 'index.html'));
 });
 
-app.post('/api/config', (req, res) => {
-  if (req.body.nomBoutique) configBoutique.nomBoutique = req.body.nomBoutique;
-  if (req.body.numeroVendeur) configBoutique.numeroVendeur = req.body.numeroVendeur.replace(/[^0-9]/g, '');
-  if (req.body.zoneLivraison) configBoutique.zoneLivraison = req.body.zoneLivraison;
+app.get('/api/boutique/:numero', (req, res) => {
+  const b = obtenirBoutique(req.params.numero);
+  res.json({ estConnecte, numeroActif, boutique: b });
+});
+
+app.post('/api/boutique/:numero/config', (req, res) => {
+  const b = obtenirBoutique(req.params.numero);
+  if (req.body.nomBoutique) b.nomBoutique = req.body.nomBoutique;
+  if (req.body.numeroVendeur) b.numeroVendeur = req.body.numeroVendeur.replace(/[^0-9]/g, '');
+  if (req.body.zoneLivraison) b.zoneLivraison = req.body.zoneLivraison;
   res.json({ ok: true });
 });
 
-app.post('/api/ajouter', (req, res) => {
+app.post('/api/boutique/:numero/ajouter', (req, res) => {
+  const b = obtenirBoutique(req.params.numero);
   if (req.body.nom && req.body.prix) {
-    CATALOGUE.push({ nom: req.body.nom.trim(), prix: req.body.prix.trim() });
+    b.catalogue.push({ nom: req.body.nom.trim(), prix: req.body.prix.trim() });
   }
-  res.json({ ok: true, catalogue: CATALOGUE });
+  res.json({ ok: true });
 });
 
-app.post('/api/supprimer', (req, res) => {
+app.post('/api/boutique/:numero/supprimer', (req, res) => {
+  const b = obtenirBoutique(req.params.numero);
   const idx = parseInt(req.body.index, 10);
-  if (!isNaN(idx) && CATALOGUE[idx]) {
-    CATALOGUE.splice(idx, 1);
+  if (!isNaN(idx) && b.catalogue[idx]) {
+    b.catalogue.splice(idx, 1);
   }
-  res.json({ ok: true, catalogue: CATALOGUE });
+  res.json({ ok: true });
 });
 
 app.get('/code', async (req, res) => {
@@ -231,6 +252,8 @@ app.get('/code', async (req, res) => {
   if (!numero) return res.json({ erreur: 'Numéro manquant' });
   if (!sockGlobal) return res.json({ erreur: 'Bot en cours de démarrage, réessayez dans 5 secondes.' });
   try {
+    numeroActif = numero;
+    obtenirBoutique(numero);
     const code = await sockGlobal.requestPairingCode(numero);
     res.json({ code });
   } catch (err) {
