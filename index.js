@@ -1,4 +1,5 @@
 const express = require('express');
+const path = require('path');
 const { default: makeWASocket, useMultiFileAuthState, fetchLatestBaileysVersion, makeCacheableSignalKeyStore, Browsers } = require('baileys');
 const pino = require('pino');
 
@@ -6,21 +7,34 @@ process.on('unhandledRejection', () => {});
 process.on('uncaughtException', () => {});
 
 const app = express();
+app.use(express.urlencoded({ extended: true }));
+app.use(express.json());
+
 const PORT = process.env.PORT || 3000;
 const logger = pino({ level: 'silent' });
 
-// Numéro WhatsApp du gérant de la boutique qui reçoit les alertes de commandes (sans +)
-const NUMERO_VENDEUR = "2250749565720";
+let configBoutique = {
+  nomBoutique: "TechStore Démo",
+  numeroVendeur: "2250749565720",
+  zoneLivraison: "Partout à Abidjan (1 000 FCFA)",
+  horaires: "Lun - Sam, 08h00 à 20h00",
+  paiements: "Espèces à la livraison, Orange Money, MTN MoMo, Wave"
+};
+
+let CATALOGUE = [
+  { nom: "Écouteurs Bluetooth Pro", prix: "8 000 FCFA" },
+  { nom: "Chargeur Rapide 33W", prix: "5 000 FCFA" },
+  { nom: "Montre Connectée Sport", prix: "15 000 FCFA" }
+];
 
 let sockGlobal = null;
 let estConnecte = false;
 const sessionsClients = {};
 
-const CATALOGUE = {
-  "1": { nom: "Écouteurs Bluetooth Pro", prix: "8 000 FCFA" },
-  "2": { nom: "Chargeur Rapide 33W", prix: "5 000 FCFA" },
-  "3": { nom: "Montre Connectée Sport", prix: "15 000 FCFA" }
-};
+function genererListeCatalogue() {
+  if (CATALOGUE.length === 0) return "_Aucun article disponible pour le moment._";
+  return CATALOGUE.map((art, index) => `• *${index + 1}.* ${art.nom} — *${art.prix}*`).join('\n');
+}
 
 function traiterMessageClient(expediteur, texte) {
   const msg = texte.trim().toLowerCase();
@@ -29,7 +43,7 @@ function traiterMessageClient(expediteur, texte) {
     sessionsClients[expediteur] = { etape: 'MENU' };
     return {
       reponseClient:
-        "👋 *Bienvenue chez TechStore Démo !*\n" +
+        `👋 *Bienvenue chez ${configBoutique.nomBoutique} !*\n` +
         "Comment puis-je vous aider aujourd'hui ?\n\n" +
         "1️⃣ Voir notre catalogue\n" +
         "2️⃣ Passer une commande\n" +
@@ -44,51 +58,52 @@ function traiterMessageClient(expediteur, texte) {
     if (msg === '1') {
       return {
         reponseClient:
-          "🛍️ *NOTRE CATALOGUE :*\n\n" +
-          "• *Article 1 :* Écouteurs Bluetooth Pro — *8 000 FCFA*\n" +
-          "• *Article 2 :* Chargeur Rapide 33W — *5 000 FCFA*\n" +
-          "• *Article 3 :* Montre Connectée Sport — *15 000 FCFA*\n\n" +
+          `🛍️ *CATALOGUE - ${configBoutique.nomBoutique.toUpperCase()} :*\n\n` +
+          genererListeCatalogue() + "\n\n" +
           "👉 Tapez *2* pour commander ou *0* pour revenir au menu."
       };
     }
     if (msg === '2') {
+      if (CATALOGUE.length === 0) {
+        return { reponseClient: "Désolé, notre catalogue est en cours de mise à jour. Tapez *0* pour revenir au menu." };
+      }
       sessionsClients[expediteur] = { etape: 'CHOIX_PRODUIT' };
       return {
         reponseClient:
           "🛒 *PASSER UNE COMMANDE*\n" +
           "Quel article souhaitez-vous commander ?\n\n" +
-          "1️⃣ Écouteurs Bluetooth Pro (8 000 FCFA)\n" +
-          "2️⃣ Chargeur Rapide 33W (5 000 FCFA)\n" +
-          "3️⃣ Montre Connectée Sport (15 000 FCFA)\n\n" +
-          "_Tapez 1, 2 ou 3 (ou 0 pour annuler)._"
+          genererListeCatalogue() + "\n\n" +
+          `_Tapez le numéro de l'article (1 à ${CATALOGUE.length}) ou 0 pour annuler._`
       };
     }
     if (msg === '3') {
       return {
         reponseClient:
           "ℹ️ *INFOS & PAIEMENTS :*\n\n" +
-          "📍 *Zone de livraison :* Partout à Abidjan (1 000 FCFA)\n" +
-          "⏰ *Horaires :* Lun - Sam, 08h00 à 20h00\n" +
-          "💳 *Paiements acceptés :* Espèces à la livraison, Orange Money, MTN MoMo, Wave.\n\n" +
+          `📍 *Livraison :* ${configBoutique.zoneLivraison}\n` +
+          `⏰ *Horaires :* ${configBoutique.horaires}\n` +
+          `💳 *Paiements :* ${configBoutique.paiements}\n\n` +
           "👉 Tapez *0* pour revenir au menu."
       };
     }
   }
 
   if (session.etape === 'CHOIX_PRODUIT') {
-    if (CATALOGUE[msg]) {
+    const choixIndex = parseInt(msg, 10) - 1;
+    if (!isNaN(choixIndex) && CATALOGUE[choixIndex]) {
+      const article = CATALOGUE[choixIndex];
       sessionsClients[expediteur] = {
         etape: 'ATTENTE_ADRESSE',
-        produit: CATALOGUE[msg]
+        produit: article
       };
       return {
         reponseClient:
-          `✅ Vous avez choisi : *${CATALOGUE[msg].nom}* (${CATALOGUE[msg].prix}).\n\n` +
+          `✅ Vous avez choisi : *${article.nom}* (${article.prix}).\n\n` +
           "📍 Veuillez maintenant écrire votre *quartier / lieu de livraison* et votre *numéro de téléphone* :"
       };
     } else {
       return {
-        reponseClient: "❌ Choix invalide. Tapez *1*, *2* ou *3* pour choisir un article (ou *0* pour annuler)."
+        reponseClient: `❌ Choix invalide. Tapez un chiffre entre *1* et *${CATALOGUE.length}* (ou *0* pour annuler).`
       };
     }
   }
@@ -107,7 +122,7 @@ function traiterMessageClient(expediteur, texte) {
         "Un conseiller va vous contacter très rapidement pour confirmer l'heure de passage. Merci pour votre confiance !\n\n" +
         "_Tapez *0* pour revenir au menu principal._",
       alerteVendeur:
-        "🚨 *NOUVELLE COMMANDE REÇUE !*\n\n" +
+        `🚨 *NOUVELLE COMMANDE (${configBoutique.nomBoutique}) !*\n\n` +
         `📦 *Produit :* ${produitChoisi.nom}\n` +
         `💰 *Montant :* ${produitChoisi.prix}\n` +
         `📍 *Infos client :* ${texte}\n` +
@@ -167,60 +182,48 @@ async function demarrerBot() {
     if (resultat && resultat.reponseClient) {
       await sock.sendMessage(jid, { text: resultat.reponseClient }, { quoted: m });
     }
-    if (resultat && resultat.alerteVendeur && NUMERO_VENDEUR) {
-      await sock.sendMessage(NUMERO_VENDEUR + '@s.whatsapp.net', { text: resultat.alerteVendeur });
+    if (resultat && resultat.alerteVendeur && configBoutique.numeroVendeur) {
+      try {
+        const [verif] = await sock.onWhatsApp(configBoutique.numeroVendeur);
+        if (verif && verif.exists) {
+          await sock.sendMessage(verif.jid, { text: resultat.alerteVendeur });
+        }
+      } catch (e) {
+        console.log('Erreur alerte vendeur:', e.message);
+      }
     }
   });
 }
 
+// Routes Web et API
 app.get('/', (req, res) => {
-  res.send(`
-    <!DOCTYPE html>
-    <html lang="fr">
-    <head>
-      <meta charset="UTF-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>Connexion Bot Commercial</title>
-      <style>
-        body { font-family: sans-serif; background: #0f172a; color: white; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
-        .card { background: #1e293b; padding: 25px; border-radius: 12px; width: 90%; max-width: 400px; text-align: center; box-shadow: 0 4px 15px rgba(0,0,0,0.3); }
-        input { width: 90%; padding: 12px; margin: 15px 0; border-radius: 8px; border: none; font-size: 16px; text-align: center; }
-        button { background: #22c55e; color: white; border: none; padding: 12px 20px; border-radius: 8px; font-size: 16px; font-weight: bold; cursor: pointer; width: 100%; }
-        .code-box { margin-top: 20px; font-size: 26px; font-weight: bold; letter-spacing: 3px; color: #38bdf8; background: #0f172a; padding: 15px; border-radius: 8px; }
-      </style>
-    </head>
-    <body>
-      <div class="card">
-        <h2>🤖 Bot Commercial WhatsApp</h2>
-        <p>${estConnecte ? '✅ Le bot est actuellement CONNECTÉ et actif !' : 'Entrez votre numéro WhatsApp avec indicatif (ex: 2250584573542)'}</p>
-        ${!estConnecte ? `
-          <input type="text" id="num" placeholder="2250584573542" />
-          <button onclick="demanderCode()">Réclamer mon code de couplage</button>
-          <div id="resultat"></div>
-        ` : ''}
-      </div>
-      <script>
-        async function demanderCode() {
-          const num = document.getElementById('num').value.replace(/[^0-9]/g, '');
-          const resDiv = document.getElementById('resultat');
-          if (!num) return alert('Entrez un numéro valide');
-          resDiv.innerHTML = '<p>⏳ Génération du code en cours...</p>';
-          try {
-            const req = await fetch('/code?numero=' + num);
-            const data = await req.json();
-            if (data.code) {
-              resDiv.innerHTML = '<div class="code-box">' + data.code + '</div><p style="font-size:13px;margin-top:10px;">Copiez ce code et collez-le dans WhatsApp > Appareils connectés > Connecter avec le numéro.</p>';
-            } else {
-              resDiv.innerHTML = '<p style="color:#f87171;">Erreur : ' + data.erreur + '</p>';
-            }
-          } catch (e) {
-            resDiv.innerHTML = '<p style="color:#f87171;">Erreur réseau.</p>';
-          }
-        }
-      </script>
-    </body>
-    </html>
-  `);
+  res.sendFile(path.join(__dirname, 'index.html'));
+});
+
+app.get('/api/etat', (req, res) => {
+  res.json({ estConnecte, configBoutique, catalogue: CATALOGUE });
+});
+
+app.post('/api/config', (req, res) => {
+  if (req.body.nomBoutique) configBoutique.nomBoutique = req.body.nomBoutique;
+  if (req.body.numeroVendeur) configBoutique.numeroVendeur = req.body.numeroVendeur.replace(/[^0-9]/g, '');
+  if (req.body.zoneLivraison) configBoutique.zoneLivraison = req.body.zoneLivraison;
+  res.json({ ok: true });
+});
+
+app.post('/api/ajouter', (req, res) => {
+  if (req.body.nom && req.body.prix) {
+    CATALOGUE.push({ nom: req.body.nom.trim(), prix: req.body.prix.trim() });
+  }
+  res.json({ ok: true, catalogue: CATALOGUE });
+});
+
+app.post('/api/supprimer', (req, res) => {
+  const idx = parseInt(req.body.index, 10);
+  if (!isNaN(idx) && CATALOGUE[idx]) {
+    CATALOGUE.splice(idx, 1);
+  }
+  res.json({ ok: true, catalogue: CATALOGUE });
 });
 
 app.get('/code', async (req, res) => {
