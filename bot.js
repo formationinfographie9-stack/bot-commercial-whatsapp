@@ -101,11 +101,12 @@ function traiterMessageClient(expediteur, texte) {
     artReel.stock -= 1;
     const numeroClient = expediteur.split('@')[0];
     const idCmd = Date.now().toString().slice(-5);
+    const lienContact = "https://wa.me" + numeroClient;
     boutique.commandes.unshift({ id: idCmd, produit: artReel.nom, prix: artReel.prix, client: numeroClient, infosLivraison: msg, statut: 'EN_ATTENTE', indexGlobal: session.indexGlobal });
     sessionsClients[expediteur] = { etape: 'MENU' };
     return {
       reponseClient: `🎉 *COMMANDE #${idCmd} CONFIRMÉE !*\n\n📦 *Article :* ${artReel.nom}\n💰 *Prix :* ${artReel.prix}\n📍 *Livraison :* ${msg}\n\nEn attente de livraison. Merci !\n_Tapez *0* pour le menu._`,
-      alerteVendeur: `🚨 *NOUVELLE COMMANDE #${idCmd} (${boutique.nomBoutique})*\n\n📦 *Produit :* ${artReel.nom} (Reste : ${artReel.stock})\n💰 *Prix :* ${artReel.prix}\n📍 *Client :* ${msg}\n📲 *Contacter :* https://wa.me{numeroClient}`
+      alerteVendeur: `🚨 *NOUVELLE COMMANDE #${idCmd} (${boutique.nomBoutique})*\n\n📦 *Produit :* ${artReel.nom} (Reste : ${artReel.stock})\n💰 *Prix :* ${artReel.prix}\n📍 *Client :* ${msg}\n📲 *Contacter :* ${lienContact}`
     };
   }
   return null;
