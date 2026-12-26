@@ -9,9 +9,9 @@
     .container { width: 100%; max-width: 460px; }
     .card { background: #1e293b; padding: 18px; border-radius: 12px; margin-bottom: 15px; }
     h2, h3 { margin-top: 0; }
-    input { width: 92%; padding: 10px; margin: 5px 0 10px 0; border-radius: 8px; border: none; font-size: 14px; }
+    input[type="text"], input[type="number"], input:not([type]) { width: 92%; padding: 10px; margin: 5px 0 10px 0; border-radius: 8px; border: none; font-size: 14px; }
     button { background: #22c55e; color: white; border: none; padding: 11px; border-radius: 8px; font-size: 14px; font-weight: bold; cursor: pointer; width: 100%; margin-top: 4px; }
-    .btn-blue { background: #3b82f6; } .btn-red { background: #ef4444; } .btn-orange { background: #f59e0b; }
+    .btn-blue { background: #3b82f6; } .btn-red { background: #ef4444; } .btn-orange { background: #f59e0b; } .btn-photo { background: #6366f1; margin-bottom: 8px; }
     .btn-small { width: auto; padding: 6px 10px; font-size: 12px; margin: 2px; }
     .box-info { margin-top: 15px; background: #0f172a; padding: 14px; border-radius: 8px; word-break: break-all; }
     .code-txt { font-size: 26px; font-weight: bold; letter-spacing: 3px; color: #38bdf8; text-align: center; margin: 8px 0; }
@@ -20,6 +20,7 @@
     .badge { padding: 2px 7px; border-radius: 5px; font-size: 12px; }
     .ok { background: #166534; color: #bbf7d0; } .out { background: #991b1b; color: #fecaca; } .wait { background: #92400e; color: #fde68a; }
     label { font-size: 12px; color: #94a3b8; display: block; text-align: left; }
+    .preview { width: 70px; height: 70px; object-fit: cover; border-radius: 8px; margin: 6px 0; border: 2px solid #38bdf8; display: block; }
   </style>
 </head>
 <body>
@@ -29,6 +30,39 @@
     const chemin = window.location.pathname;
     const numBoutique = chemin.startsWith('/boutique/') ? chemin.split('/boutique/')[1].replace(/[^0-9]/g, '') : '';
     const postApi = (url, body) => fetch('/api/boutique/' + numBoutique + url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+    // Compresse automatiquement la photo choisie (Caméra ou Galerie) pour un envoi rapide sur WhatsApp
+    function creerSelecteurPhoto(labelBtn, onImagePrete) {
+      const wrap = el('div');
+      const fileInp = el('input', { type: 'file', accept: 'image/*', style: 'display:none;' });
+      const imgPrev = el('img', { className: 'preview', style: 'display:none;' });
+      const btn = el('button', { type: 'button', className: 'btn-photo', textContent: labelBtn, onclick: () => fileInp.click() });
+
+      fileInp.onchange = (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            const max = 800;
+            const scale = Math.min(1, max / Math.max(img.width, img.height));
+            canvas.width = img.width * scale;
+            canvas.height = img.height * scale;
+            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+            imgPrev.src = dataUrl;
+            imgPrev.style.display = 'block';
+            onImagePrete(dataUrl);
+          };
+          img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+      };
+      wrap.append(fileInp, btn, imgPrev);
+      return wrap;
+    }
 
     function vueAdmin() {
       const app = document.getElementById('app'); app.innerHTML = '';
@@ -61,13 +95,20 @@
       const app = document.getElementById('app'); app.innerHTML = '';
 
       const cCfg = el('div', { className: 'card' });
-      const iNom = el('input', { value: b.nomBoutique }), iLogo = el('input', { value: b.logoUrl || '', placeholder: 'Lien logo/image (optionnel)' });
-      const iVend = el('input', { value: b.numeroVendeur }), iLivr = el('input', { value: b.zoneLivraison });
+      let logoData = b.logoBase64 || '';
+      const iNom = el('input', { value: b.nomBoutique });
+      const iVend = el('input', { value: b.numeroVendeur });
+      const iLivr = el('input', { value: b.zoneLivraison });
+      const logoApercu = logoData ? el('img', { src: logoData, className: 'preview' }) : el('span');
+      const selLogo = creerSelecteurPhoto('📷 Choisir Logo (Caméra / Galerie)', (dataUrl) => { logoData = dataUrl; logoApercu.style.display = 'none'; });
+
       cCfg.append(
         el('h2', { textContent: '🏪 ' + b.nomBoutique }),
-        el('label', { textContent: 'Nom boutique' }), iNom, el('label', { textContent: 'Lien Image/Logo' }), iLogo,
-        el('label', { textContent: 'Numéro alertes commandes' }), iVend, el('label', { textContent: 'Livraison' }), iLivr,
-        el('button', { textContent: 'Enregistrer', onclick: async () => { await postApi('/config', { nomBoutique: iNom.value, logoUrl: iLogo.value, numeroVendeur: iVend.value, zoneLivraison: iLivr.value }); alert('✅ Enregistré'); vueClient(); } })
+        el('label', { textContent: 'Nom de la boutique' }), iNom,
+        el('label', { textContent: 'Logo / Photo de profil boutique' }), logoApercu, selLogo,
+        el('label', { textContent: 'Numéro principal recevant les commandes' }), iVend,
+        el('label', { textContent: 'Zone & frais de livraison' }), iLivr,
+        el('button', { textContent: 'Enregistrer les infos', onclick: async () => { await postApi('/config', { nomBoutique: iNom.value, logoBase64: logoData, numeroVendeur: iVend.value, zoneLivraison: iLivr.value }); alert('✅ Enregistré'); vueClient(); } })
       );
       app.appendChild(cCfg);
 
@@ -88,12 +129,17 @@
       app.appendChild(cCmd);
 
       const cAdd = el('div', { className: 'card' });
-      const iLot = el('input', { placeholder: 'Lot / Catégorie (ex: Chaussures, Digital)' }), iANom = el('input', { placeholder: 'Nom article' });
-      const iAPrix = el('input', { placeholder: 'Prix (ex: 10 000 FCFA)' }), iAStk = el('input', { type: 'number', value: '5', placeholder: 'Stock' });
-      const iALien = el('input', { placeholder: 'Lien photo ou produit Amazon/Drive (optionnel)' });
+      let artImgData = '';
+      const iLot = el('input', { placeholder: 'Lot / Rayon (ex: Téléphones, Chaussures, Digital)' });
+      const iANom = el('input', { placeholder: 'Nom de l\'article' });
+      const iAPrix = el('input', { placeholder: 'Prix (ex: 10 000 FCFA)' });
+      const iAStk = el('input', { type: 'number', value: '5', placeholder: 'Stock' });
+      const selArtImg = creerSelecteurPhoto('📷 Photo du produit (Caméra / Galerie)', (dataUrl) => { artImgData = dataUrl; });
+      const iALien = el('input', { placeholder: 'Lien externe Amazon/Drive (optionnel, produits digitaux)' });
+
       cAdd.append(
-        el('h3', { textContent: '➕ Ajouter un article' }), iLot, iANom, iAPrix, iAStk, iALien,
-        el('button', { className: 'btn-blue', textContent: 'Ajouter au catalogue', onclick: async () => { if (!iANom.value || !iAPrix.value) return alert('Nom et prix requis'); await postApi('/ajouter', { lot: iLot.value, nom: iANom.value, prix: iAPrix.value, stock: iAStk.value, lien: iALien.value }); vueClient(); } })
+        el('h3', { textContent: '➕ Ajouter un article' }), iLot, iANom, iAPrix, iAStk, selArtImg, iALien,
+        el('button', { className: 'btn-blue', textContent: 'Ajouter au catalogue', onclick: async () => { if (!iANom.value || !iAPrix.value) return alert('Nom et prix requis'); await postApi('/ajouter', { lot: iLot.value, nom: iANom.value, prix: iAPrix.value, stock: iAStk.value, imageBase64: artImgData, lien: iALien.value }); vueClient(); } })
       );
       app.appendChild(cAdd);
 
@@ -102,8 +148,9 @@
       b.catalogue.forEach((a, i) => {
         const row = el('div', { className: 'item' }, [
           el('div', { style: 'font-size:11px;color:#38bdf8;' }, ['📂 ' + a.lot]),
+          a.imageBase64 ? el('img', { src: a.imageBase64, className: 'preview' }) : el('span'),
           el('div', { style: 'display:flex;justify-content:space-between;margin:3px 0;' }, [el('strong', { textContent: a.nom }), el('span', { className: 'badge ' + (a.stock > 0 ? 'ok' : 'out'), textContent: a.stock > 0 ? 'Stock: ' + a.stock : 'ÉPUISÉ' })]),
-          el('div', { style: 'font-size:12px;color:#cbd5e1;margin-bottom:5px;' }, [a.prix + (a.lien ? ' • 🔗 Lien' : '')]),
+          el('div', { style: 'font-size:12px;color:#cbd5e1;margin-bottom:5px;' }, [a.prix + (a.lien ? ' • 🔗 Lien externe' : '')]),
           el('div', {}, [
             el('button', { className: 'btn-small btn-blue', textContent: '+1', onclick: async () => { await postApi('/stock', { index: i, stock: a.stock + 1 }); vueClient(); } }),
             el('button', { className: 'btn-small btn-orange', textContent: 'Épuisé', onclick: async () => { await postApi('/stock', { index: i, stock: 0 }); vueClient(); } }),
