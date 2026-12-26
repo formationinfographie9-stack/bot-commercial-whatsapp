@@ -9,6 +9,9 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const logger = pino({ level: 'silent' });
 
+// Numéro WhatsApp du gérant de la boutique qui reçoit les alertes de commandes (sans +)
+const NUMERO_VENDEUR = "2250749565720";
+
 let sockGlobal = null;
 let estConnecte = false;
 const sessionsClients = {};
@@ -24,47 +27,51 @@ function traiterMessageClient(expediteur, texte) {
 
   if (msg === 'bonjour' || msg === 'salut' || msg === 'menu' || msg === '0') {
     sessionsClients[expediteur] = { etape: 'MENU' };
-    return (
-      "👋 *Bienvenue chez TechStore Démo !*\n" +
-      "Comment puis-je vous aider aujourd'hui ?\n\n" +
-      "1️⃣ Voir notre catalogue\n" +
-      "2️⃣ Passer une commande\n" +
-      "3️⃣ Nos horaires & Paiements\n\n" +
-      "_Répondez simplement par le chiffre de votre choix._"
-    );
+    return {
+      reponseClient:
+        "👋 *Bienvenue chez TechStore Démo !*\n" +
+        "Comment puis-je vous aider aujourd'hui ?\n\n" +
+        "1️⃣ Voir notre catalogue\n" +
+        "2️⃣ Passer une commande\n" +
+        "3️⃣ Nos horaires & Paiements\n\n" +
+        "_Répondez simplement par le chiffre de votre choix._"
+    };
   }
 
   const session = sessionsClients[expediteur] || { etape: 'MENU' };
 
   if (session.etape === 'MENU') {
     if (msg === '1') {
-      return (
-        "🛍️ *NOTRE CATALOGUE :*\n\n" +
-        "• *Article 1 :* Écouteurs Bluetooth Pro — *8 000 FCFA*\n" +
-        "• *Article 2 :* Chargeur Rapide 33W — *5 000 FCFA*\n" +
-        "• *Article 3 :* Montre Connectée Sport — *15 000 FCFA*\n\n" +
-        "👉 Tapez *2* pour commander ou *0* pour revenir au menu."
-      );
+      return {
+        reponseClient:
+          "🛍️ *NOTRE CATALOGUE :*\n\n" +
+          "• *Article 1 :* Écouteurs Bluetooth Pro — *8 000 FCFA*\n" +
+          "• *Article 2 :* Chargeur Rapide 33W — *5 000 FCFA*\n" +
+          "• *Article 3 :* Montre Connectée Sport — *15 000 FCFA*\n\n" +
+          "👉 Tapez *2* pour commander ou *0* pour revenir au menu."
+      };
     }
     if (msg === '2') {
       sessionsClients[expediteur] = { etape: 'CHOIX_PRODUIT' };
-      return (
-        "🛒 *PASSER UNE COMMANDE*\n" +
-        "Quel article souhaitez-vous commander ?\n\n" +
-        "1️⃣ Écouteurs Bluetooth Pro (8 000 FCFA)\n" +
-        "2️⃣ Chargeur Rapide 33W (5 000 FCFA)\n" +
-        "3️⃣ Montre Connectée Sport (15 000 FCFA)\n\n" +
-        "_Tapez 1, 2 ou 3 (ou 0 pour annuler)._"
-      );
+      return {
+        reponseClient:
+          "🛒 *PASSER UNE COMMANDE*\n" +
+          "Quel article souhaitez-vous commander ?\n\n" +
+          "1️⃣ Écouteurs Bluetooth Pro (8 000 FCFA)\n" +
+          "2️⃣ Chargeur Rapide 33W (5 000 FCFA)\n" +
+          "3️⃣ Montre Connectée Sport (15 000 FCFA)\n\n" +
+          "_Tapez 1, 2 ou 3 (ou 0 pour annuler)._"
+      };
     }
     if (msg === '3') {
-      return (
-        "ℹ️ *INFOS & PAIEMENTS :*\n\n" +
-        "📍 *Zone de livraison :* Partout en ville (1 000 FCFA)\n" +
-        "⏰ *Horaires :* Lun - Sam, 08h00 à 20h00\n" +
-        "💳 *Paiements acceptés :* Espèces à la livraison, Orange Money, MTN MoMo, Wave.\n\n" +
-        "👉 Tapez *0* pour revenir au menu."
-      );
+      return {
+        reponseClient:
+          "ℹ️ *INFOS & PAIEMENTS :*\n\n" +
+          "📍 *Zone de livraison :* Partout à Abidjan (1 000 FCFA)\n" +
+          "⏰ *Horaires :* Lun - Sam, 08h00 à 20h00\n" +
+          "💳 *Paiements acceptés :* Espèces à la livraison, Orange Money, MTN MoMo, Wave.\n\n" +
+          "👉 Tapez *0* pour revenir au menu."
+      };
     }
   }
 
@@ -74,26 +81,38 @@ function traiterMessageClient(expediteur, texte) {
         etape: 'ATTENTE_ADRESSE',
         produit: CATALOGUE[msg]
       };
-      return (
-        `✅ Vous avez choisi : *${CATALOGUE[msg].nom}* (${CATALOGUE[msg].prix}).\n\n` +
-        "📍 Veuillez maintenant écrire votre *quartier / lieu de livraison* et votre *numéro de téléphone* :"
-      );
+      return {
+        reponseClient:
+          `✅ Vous avez choisi : *${CATALOGUE[msg].nom}* (${CATALOGUE[msg].prix}).\n\n` +
+          "📍 Veuillez maintenant écrire votre *quartier / lieu de livraison* et votre *numéro de téléphone* :"
+      };
     } else {
-      return "❌ Choix invalide. Tapez *1*, *2* ou *3* pour choisir un article (ou *0* pour annuler).";
+      return {
+        reponseClient: "❌ Choix invalide. Tapez *1*, *2* ou *3* pour choisir un article (ou *0* pour annuler)."
+      };
     }
   }
 
   if (session.etape === 'ATTENTE_ADRESSE') {
     const produitChoisi = session.produit;
+    const numeroClient = expediteur.split('@')[0];
     sessionsClients[expediteur] = { etape: 'MENU' };
-    return (
-      "🎉 *COMMANDE CONFIRMÉE !*\n\n" +
-      `📦 *Article :* ${produitChoisi.nom}\n` +
-      `💰 *Prix :* ${produitChoisi.prix}\n` +
-      `📍 *Livraison :* ${texte}\n\n` +
-      "Un conseiller va vous contacter très rapidement pour confirmer l'heure de passage. Merci pour votre confiance !\n\n" +
-      "_Tapez *0* pour revenir au menu principal._"
-    );
+
+    return {
+      reponseClient:
+        "🎉 *COMMANDE CONFIRMÉE !*\n\n" +
+        `📦 *Article :* ${produitChoisi.nom}\n` +
+        `💰 *Prix :* ${produitChoisi.prix}\n` +
+        `📍 *Livraison :* ${texte}\n\n` +
+        "Un conseiller va vous contacter très rapidement pour confirmer l'heure de passage. Merci pour votre confiance !\n\n" +
+        "_Tapez *0* pour revenir au menu principal._",
+      alerteVendeur:
+        "🚨 *NOUVELLE COMMANDE REÇUE !*\n\n" +
+        `📦 *Produit :* ${produitChoisi.nom}\n` +
+        `💰 *Montant :* ${produitChoisi.prix}\n` +
+        `📍 *Infos client :* ${texte}\n` +
+        `📲 *Contacter en 1 clic :* https://wa.me{numeroClient}`
+    };
   }
 
   return null;
@@ -144,9 +163,12 @@ async function demarrerBot() {
     const text = m.message.conversation || m.message.extendedTextMessage?.text || "";
     if (!text) return;
 
-    const reponse = traiterMessageClient(jid, text);
-    if (reponse) {
-      await sock.sendMessage(jid, { text: reponse }, { quoted: m });
+    const resultat = traiterMessageClient(jid, text);
+    if (resultat && resultat.reponseClient) {
+      await sock.sendMessage(jid, { text: resultat.reponseClient }, { quoted: m });
+    }
+    if (resultat && resultat.alerteVendeur && NUMERO_VENDEUR) {
+      await sock.sendMessage(NUMERO_VENDEUR + '@s.whatsapp.net', { text: resultat.alerteVendeur });
     }
   });
 }
