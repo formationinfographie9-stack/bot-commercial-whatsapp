@@ -60,7 +60,7 @@ function traiterMessageClient(expediteur, texte) {
       return { reponseClient: `🛍️ *RAYONS DE ${boutique.nomBoutique.toUpperCase()} :*\n\n${listeLots}\n\n_Tapez le numéro du rayon (1 à ${lots.length}) ou 0._` };
     }
     if (msgLower === '2') {
-      return { reponseClient: `ℹ️ *INFOS & PAIEMENTS :*\n\n📍 *Livraison :* ${boutique.zoneLivraison}\n⏰ *Horaires :* Lun - Sam, 08h00 à 20h00\n💳 *Paiements :* Espèces, Orange Money, MTN MoMo, Wave\n\n👉 Tapez *0* pour le menu.` };
+      return { reponseClient: `ℹ️ *INFOS & PAIEMENTS :*\n\n📍 *Livraison :* ${boutique.zoneLivraison}\n⏰ *Horaires :* Lun - Sam, 08h00 à 20h00\n💳 *Paiements :* Espèces, Orange Money, MTN MoMo, Wave\n\n👉 Tapez *0* pour revenir au menu.` };
     }
   }
 
@@ -99,13 +99,13 @@ function traiterMessageClient(expediteur, texte) {
       return { reponseClient: "🔴 Article épuisé à l'instant. Tapez *0*." };
     }
     artReel.stock -= 1;
-    const numeroClient = expediteur.split('@')[0];
+    const numeroClient = expediteur.split('@')[0].replace(/[^0-9]/g, '');
     const idCmd = Date.now().toString().slice(-5);
-    const lienContact = "https://wa.me" + numeroClient;
+    const lienContact = "https://wa.me" + "/" + numeroClient;
     boutique.commandes.unshift({ id: idCmd, produit: artReel.nom, prix: artReel.prix, client: numeroClient, infosLivraison: msg, statut: 'EN_ATTENTE', indexGlobal: session.indexGlobal });
     sessionsClients[expediteur] = { etape: 'MENU' };
     return {
-      reponseClient: `🎉 *COMMANDE #${idCmd} CONFIRMÉE !*\n\n📦 *Article :* ${artReel.nom}\n💰 *Prix :* ${artReel.prix}\n📍 *Livraison :* ${msg}\n\nEn attente de livraison. Merci !\n_Tapez *0* pour le menu._`,
+      reponseClient: `🎉 *COMMANDE #${idCmd} CONFIRMÉE !*\n\n📦 *Article :* ${artReel.nom}\n💰 *Prix :* ${artReel.prix}\n📍 *Livraison :* ${msg}\n\nUn conseiller va vous contacter très rapidement. Merci !\n_Tapez *0* pour le menu._`,
       alerteVendeur: `🚨 *NOUVELLE COMMANDE #${idCmd} (${boutique.nomBoutique})*\n\n📦 *Produit :* ${artReel.nom} (Reste : ${artReel.stock})\n💰 *Prix :* ${artReel.prix}\n📍 *Client :* ${msg}\n📲 *Contacter :* ${lienContact}`
     };
   }
@@ -140,8 +140,9 @@ async function demarrerBot() {
     if (!m.message || m.key.fromMe || m.key.remoteJid.endsWith('@g.us')) return;
     const text = m.message.conversation || m.message.extendedTextMessage?.text || "";
     if (!text) return;
+    const jidClient = m.key.remoteJidAlt || m.key.remoteJid;
     const boutique = obtenirBoutique(numeroActif);
-    const res = traiterMessageClient(m.key.remoteJid, text);
+    const res = traiterMessageClient(jidClient, text);
     if (res?.reponseClient) await sock.sendMessage(m.key.remoteJid, { text: res.reponseClient }, { quoted: m });
     if (res?.alerteVendeur && boutique.numeroVendeur) {
       try {
