@@ -1,209 +1,93 @@
-const { default: makeWASocket, useMultiFileAuthState, fetchLatestBaileysVersion, makeCacheableSignalKeyStore, Browsers } = require('baileys');
-const pino = require('pino');
+const express = require('express');
+const path = require('path');
+const { obtenirBoutique, demarrerBot, getEtat, setNumeroActif } = require('./bot');
 
-const logger = pino({ level: 'silent' });
-const BOUTIQUES = {};
-const sessionsClients = {};
-let numeroActif = 'defaut';
-let sockGlobal = null;
-let estConnecte = false;
+process.on('unhandledRejection', () => {});
+process.on('uncaughtException', () => {});
 
-function obtenirBoutique(numero) {
-  const num = (numero || 'defaut').replace(/[^0-9]/g, '') || 'defaut';
-  if (!BOUTIQUES[num]) {
-    BOUTIQUES[num] = {
-      numeroBot: num,
-      nomBoutique: "Ma Boutique",
-      logoBase64: "https://unsplash.com",
-      numeroVendeur: num !== 'defaut' ? num : "2250749565720",
-      zoneLivraison: "Partout à Abidjan (1 000 FCFA)",
-      catalogue: [
-        {
-          lot: "Téléphones",
-          nom: "Tecno Spark 20",
-          prix: "75 000 FCFA",
-          stock: 3,
-          imageBase64: "https://unsplash.com",
-          lien: ""
-        },
-        {
-          lot: "Accessoires",
-          nom: "Incassable + Fourreau",
-          prix: "3 000 FCFA",
-          stock: 10,
-          imageBase64: "https://unsplash.com",
-          lien: ""
-        }
-      ],
-      commandes: []
-    };
+const app = express();
+app.use(express.urlencoded({ extended: true }));
+app.use(express.json());
+const PORT = process.env.PORT || 3000;
+
+app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
+
+app.get('/boutique/:numero', (req, res) => {
+  obtenirBoutique(req.params.numero);
+  res.sendFile(path.join(__dirname, 'index.html'));
+});
+
+app.get('/api/boutique/:numero', (req, res) => {
+  res.json({ estConnecte: getEtat().estConnecte, boutique: obtenirBoutique(req.params.numero) });
+});
+
+app.post('/api/boutique/:numero/config', (req, res) => {
+  const b = obtenirBoutique(req.params.numero);
+  if (req.body.nomBoutique) b.nomBoutique = req.body.nomBoutique;
+  if (req.body.logoUrl !== undefined) b.logoUrl = req.body.logoUrl.trim();
+  if (req.body.numeroVendeur) b.numeroVendeur = req.body.numeroVendeur.replace(/[^0-9]/g, '');
+  if (req.body.zoneLivraison) b.zoneLivraison = req.body.zoneLivraison;
+  res.json({ ok: true });
+});
+
+app.post('/api/boutique/:numero/ajouter', (req, res) => {
+  const b = obtenirBoutique(req.params.numero);
+  if (req.body.nom && req.body.prix) {
+    b.catalogue.push({
+      lot: (req.body.lot || 'Général').trim(),
+      nom: req.body.nom.trim(),
+      prix: req.body.prix.trim(),
+      stock: parseInt(req.body.stock, 10) >= 0 ? parseInt(req.body.stock, 10) : 1,
+      lien: (req.body.lien || '').trim()
+    });
   }
-  return BOUTIQUES[num];
-}
+  res.json({ ok: true });
+});
 
-function obtenirImageSource(imgStr) {
-  if (!imgStr) return null;
-  if (imgStr.startsWith('data:image')) {
-    const base64Data = imgStr.split(',')[1];
-    return Buffer.from(base64Data, 'base64');
-  }
-  if (imgStr.startsWith('http')) {
-    return { url: imgStr };
-  }
-  return null;
-}
+app.post('/api/boutique/:numero/stock', (req, res) => {
+  const b = obtenirBoutique(req.params.numero);
+  const idx = parseInt(req.body.index, 10);
+  const qte = parseInt(req.body.stock, 10);
+  if (!isNaN(idx) && b.catalogue[idx] && !isNaN(qte)) b.catalogue[idx].stock = Math.max(0, qte);
+  res.json({ ok: true });
+});
 
-function obtenirLots(catalogue) {
-  const lots = [];
-  catalogue.forEach(art => {
-    const l = (art.lot || 'Général').trim();
-    if (!lots.includes(l)) lots.push(l);
-  });
-  return lots;
-}
+app.post('/api/boutique/:numero/supprimer', (req, res) => {
+  const b = obtenirBoutique(req.params.numero);
+  const idx = parseInt(req.body.index, 10);
+  if (!isNaN(idx) && b.catalogue[idx]) b.catalogue.splice(idx, 1);
+  res.json({ ok: true });
+});
 
-function traiterMessageClient(expediteur, texte) {
-  const msg = texte.trim();
-  const msgLower = msg.toLowerCase();
-  const boutique = obtenirBoutique(numeroActif);
-
-  if (['bonjour', 'salut', 'menu', '0'].includes(msgLower)) {
-    sessionsClients[expediteur] = { etape: 'MENU' };
-    return {
-      imageLogo: obtenirImageSource(boutique.logoBase64),
-      reponseClient: `👋 *Bienvenue chez ${boutique.nomBoutique} !*\nComment puis-je vous aider ?\n\n1️⃣ Voir nos rayons (Lots) & Commander\n2️⃣ Nos horaires & Livraison\n\n_Répondez par 1 ou 2._`
-    };
-  }
-
-  const session = sessionsClients[expediteur] || { etape: 'MENU' };
-
-  if (session.etape === 'MENU') {
-    if (msgLower === '1') {
-      const lots = obtenirLots(boutique.catalogue);
-      if (lots.length === 0) return { reponseClient: "Aucun article disponible. Tapez *0* pour le menu." };
-      sessionsClients[expediteur] = { etape: 'CHOIX_LOT', lots };
-      const listeLots = lots.map((l, i) => `*${i + 1}.* 📂 ${l}`).join('\n');
-      return { reponseClient: `🛍️ *RAYONS DE ${boutique.nomBoutique.toUpperCase()} :*\n\n${listeLots}\n\n_Tapez le numéro du rayon (1 à ${lots.length}) ou 0._` };
-    }
-    if (msgLower === '2') {
-      return { reponseClient: `ℹ️ *INFOS & PAIEMENTS :*\n\n📍 *Livraison :* ${boutique.zoneLivraison}\n⏰ *Horaires :* Lun - Sam, 08h00 à 20h00\n💳 *Paiements :* Espèces, Orange Money, MTN MoMo, Wave\n\n👉 Tapez *0* pour revenir au menu.` };
+app.post('/api/boutique/:numero/commande', (req, res) => {
+  const b = obtenirBoutique(req.params.numero);
+  const cmd = b.commandes.find(c => c.id === req.body.id);
+  if (cmd) {
+    if (req.body.action === 'LIVRE') cmd.statut = 'LIVRE';
+    if (req.body.action === 'ANNULE' && cmd.statut === 'EN_ATTENTE') {
+      cmd.statut = 'ANNULE';
+      if (b.catalogue[cmd.indexGlobal]) b.catalogue[cmd.indexGlobal].stock += 1;
     }
   }
+  res.json({ ok: true });
+});
 
-  if (session.etape === 'CHOIX_LOT') {
-    const idxLot = parseInt(msgLower, 10) - 1;
-    if (!isNaN(idxLot) && session.lots && session.lots[idxLot]) {
-      const lotChoisi = session.lots[idxLot];
-      const articlesDuLot = boutique.catalogue.map((art, indexGlobal) => ({ ...art, indexGlobal })).filter(art => (art.lot || 'Général').trim() === lotChoisi);
-      sessionsClients[expediteur] = { etape: 'CHOIX_ARTICLE', articlesDuLot };
-
-      const cartesArticles = articlesDuLot.map((art, i) => {
-        const etat = art.stock > 0 ? `🟢 En stock (${art.stock})` : `🔴 ÉPUISÉ`;
-        const lien = art.lien ? `\n🔗 Lien produit : ${art.lien}` : '';
-        return {
-          image: obtenirImageSource(art.imageBase64),
-          texte: `*${i + 1}. ${art.nom}* — *${art.prix}*\nStatut : ${etat}${lien}`
-        };
-      });
-
-      return {
-        enteteRayon: `📂 *RAYON : ${lotChoisi.toUpperCase()}*`,
-        cartesArticles,
-        piedRayon: `👉 _Tapez le numéro de l'article (1 à ${articlesDuLot.length}) pour commander, ou 0._`
-      };
-    }
-    return { reponseClient: "❌ Rayon invalide. Tapez le numéro correspondant ou *0*." };
+app.get('/code', async (req, res) => {
+  const numero = (req.query.numero || '').replace(/[^0-9]/g, '');
+  const { sockGlobal } = getEtat();
+  if (!numero) return res.json({ erreur: 'Numéro manquant' });
+  if (!sockGlobal) return res.json({ erreur: 'Bot en cours de démarrage, réessayez dans 5s.' });
+  try {
+    setNumeroActif(numero);
+    obtenirBoutique(numero);
+    const code = await sockGlobal.requestPairingCode(numero);
+    res.json({ code });
+  } catch (err) {
+    res.json({ erreur: err.message });
   }
+});
 
-  if (session.etape === 'CHOIX_ARTICLE') {
-    const idxArt = parseInt(msgLower, 10) - 1;
-    if (!isNaN(idxArt) && session.articlesDuLot && session.articlesDuLot[idxArt]) {
-      const artSel = session.articlesDuLot[idxArt];
-      const artReel = boutique.catalogue[artSel.indexGlobal];
-      if (!artReel || artReel.stock <= 0) return { reponseClient: `🔴 Désolé, *${artSel.nom}* est **ÉPUISÉ**. Tapez *0* pour le menu.` };
-      sessionsClients[expediteur] = { etape: 'ATTENTE_ADRESSE', indexGlobal: artSel.indexGlobal };
-      return { reponseClient: `✅ Choix : *${artReel.nom}* (${artReel.prix}).\n\n📍 Écrivez votre *quartier / lieu de livraison* et *numéro de téléphone* :` };
-    }
-    return { reponseClient: "❌ Choix invalide. Tapez le numéro de l'article ou *0*." };
-  }
-
-  if (session.etape === 'ATTENTE_ADRESSE') {
-    const artReel = boutique.catalogue[session.indexGlobal];
-    if (!artReel || artReel.stock <= 0) {
-      sessionsClients[expediteur] = { etape: 'MENU' };
-      return { reponseClient: "🔴 Article épuisé à l'instant. Tapez *0*." };
-    }
-    artReel.stock -= 1;
-    const numeroClient = expediteur.split('@')[0].replace(/[^0-9]/g, '');
-    const idCmd = Date.now().toString().slice(-5);
-    const lienContact = "https://wa.me" + "/" + numeroClient;
-    boutique.commandes.unshift({ id: idCmd, produit: artReel.nom, prix: artReel.prix, client: numeroClient, infosLivraison: msg, statut: 'EN_ATTENTE', indexGlobal: session.indexGlobal });
-    sessionsClients[expediteur] = { etape: 'MENU' };
-    return {
-      reponseClient: `🎉 *COMMANDE #${idCmd} CONFIRMÉE !*\n\n📦 *Article :* ${artReel.nom}\n💰 *Prix :* ${artReel.prix}\n📍 *Livraison :* ${msg}\n\nUn conseiller va vous contacter très rapidement. Merci !\n_Tapez *0* pour le menu._`,
-      alerteVendeur: `🚨 *NOUVELLE COMMANDE #${idCmd} (${boutique.nomBoutique})*\n\n📦 *Produit :* ${artReel.nom} (Reste : ${artReel.stock})\n💰 *Prix :* ${artReel.prix}\n📍 *Client :* ${msg}\n📲 *Contacter :* ${lienContact}`
-    };
-  }
-  return null;
-}
-
-async function demarrerBot() {
-  const { state, saveCreds } = await useMultiFileAuthState('session_bot');
-  const { version } = await fetchLatestBaileysVersion();
-  const sock = makeWASocket({
-    version, logger,
-    auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, logger) },
-    browser: Browsers.ubuntu('Chrome'),
-    printQRInTerminal: false, connectTimeoutMs: 60000, keepAliveIntervalMs: 10000, syncFullHistory: false
-  });
-  sockGlobal = sock;
-  sock.ev.on('creds.update', saveCreds);
-  sock.ev.on('connection.update', (u) => {
-    if (u.connection === 'open') {
-      estConnecte = true;
-      if (sock.user && sock.user.id) {
-        numeroActif = sock.user.id.split(':')[0].split('@')[0];
-        obtenirBoutique(numeroActif);
-      }
-    } else if (u.connection === 'close') {
-      estConnecte = false;
-      if (u.lastDisconnect?.error?.output?.statusCode !== 401) setTimeout(() => demarrerBot(), 3000);
-    }
-  });
-  sock.ev.on('messages.upsert', async ({ messages }) => {
-    const m = messages[0];
-    if (!m.message || m.key.fromMe || m.key.remoteJid.endsWith('@g.us')) return;
-    const text = m.message.conversation || m.message.extendedTextMessage?.text || "";
-    if (!text) return;
-    const jidClient = m.key.remoteJidAlt || m.key.remoteJid;
-    const boutique = obtenirBoutique(numeroActif);
-    const res = traiterMessageClient(jidClient, text);
-
-    if (res?.cartesArticles) {
-      await sock.sendMessage(m.key.remoteJid, { text: res.enteteRayon }, { quoted: m });
-      for (const carte of res.cartesArticles) {
-        if (carte.image) {
-          await sock.sendMessage(m.key.remoteJid, { image: carte.image, caption: carte.texte });
-        } else {
-          await sock.sendMessage(m.key.remoteJid, { text: carte.texte });
-        }
-      }
-      await sock.sendMessage(m.key.remoteJid, { text: res.piedRayon });
-    } else if (res?.reponseClient) {
-      if (res.imageLogo) {
-        await sock.sendMessage(m.key.remoteJid, { image: res.imageLogo, caption: res.reponseClient }, { quoted: m });
-      } else {
-        await sock.sendMessage(m.key.remoteJid, { text: res.reponseClient }, { quoted: m });
-      }
-    }
-
-    if (res?.alerteVendeur && boutique.numeroVendeur) {
-      try {
-        const [verif] = await sock.onWhatsApp(boutique.numeroVendeur);
-        if (verif?.exists) await sock.sendMessage(verif.jid, { text: res.alerteVendeur });
-      } catch (e) {}
-    }
-  });
-}
-
-module.exports = { obtenirBoutique, demarrerBot, getEtat: () => ({ estConnecte, sockGlobal }), setNumeroActif: (n) => { numeroActif = n; } };
+app.listen(PORT, () => {
+  console.log('Serveur actif sur le port ' + PORT);
+  demarrerBot();
+});
